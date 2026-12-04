@@ -183,6 +183,28 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Gateway $RELEASE resolved to the latest U2 tag $tag"
 
+      # TEMP, remove before this goes upstream: run on the framework of fork PR
+      # Isuranga-2001/api-platform#11 (commit 2733a72e), which maps an update-level gateway tag such
+      # as 1.2.0.40 to its release. Bump the framework pin to a release that has the change instead.
+      - name: TEMP use the framework of the fork pull request
+        if: matrix.release != ''
+        working-directory: gateway-controllers/tests/it
+        env:
+          FRAMEWORK_REPO: https://github.com/Isuranga-2001/api-platform
+          FRAMEWORK_COMMIT: 2733a72e7432693cf3e410b96053925b42e25cfd
+        run: |
+          set -euo pipefail
+          # The embedded gateway snapshots are generated on release tags only, so a plain module
+          # download of a branch commit has none. Check the commit out and generate them.
+          src="$RUNNER_TEMP/api-platform-fork"
+          git init -q "$src"
+          git -C "$src" fetch -q --depth 1 "$FRAMEWORK_REPO" "$FRAMEWORK_COMMIT"
+          git -C "$src" checkout -q FETCH_HEAD
+          (cd "$src/tests/framework" && go run ./cmd/syncassets -repo "$src" -module .)
+          go mod edit -replace "github.com/wso2/api-platform/tests/framework=$src/tests/framework"
+          GOFLAGS=-mod=mod go mod download github.com/wso2/api-platform/tests/framework
+          go list -m github.com/wso2/api-platform/tests/framework
+
       # One run per gateway version builds the gateway once, from every policy of the repository on
       # the base images of that version, then executes the suite of every selected policy in turn
       # against that build and fails if any of them fails.

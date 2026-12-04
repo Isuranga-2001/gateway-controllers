@@ -1,0 +1,73 @@
+# EXPERIMENT (fork only, not for upstream): can a package-read token pull a private GHCR image
+# that belongs to a different repository's package, which is what it.yml needs for the
+# testbench image of wso2/api-platform?
+#
+# Attempt A uses the workflow's default GITHUB_TOKEN, as it.yml does today. Expected: denied,
+# because the default token has no access to a package that is not granted to this repository.
+# Attempt B uses the GHCR_PULL_TOKEN secret (a token with the read:packages scope). Expected: pulls.
+# The job fails only when attempt B fails.
+name: GHCR private pull experiment
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/ghcr-private-pull-experiment.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  IMAGE: ghcr.io/isuranga-2001/api-platform/testbench-private:0.4.7
+
+jobs:
+  pull:
+    name: Pull the private testbench image
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Attempt A - log in with the default GITHUB_TOKEN
+        id: default_token
+        continue-on-error: true
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$OWNER" --password-stdin
+          docker pull "$IMAGE"
+
+      - name: Log out before attempt B
+        if: always()
+        run: docker logout ghcr.io || true
+
+      - name: Attempt B - log in with the GHCR_PULL_TOKEN secret
+        id: pull_token
+        env:
+          TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TOKEN" ]; then
+            echo "::error::The GHCR_PULL_TOKEN secret is not set on this repository"
+            exit 1
+          fi
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$OWNER" --password-stdin
+          docker pull "$IMAGE"
+
+      - name: Summary
+        if: always()
+        env:
+          A: ${{ steps.default_token.outcome }}
+          B: ${{ steps.pull_token.outcome }}
+        run: |
+          {
+            echo "### GHCR private pull experiment"
+            echo
+            echo "| Attempt | Credential | Result |"
+            echo "|---|---|---|"
+            echo "| A | default \`GITHUB_TOKEN\` | $A |"
+            echo "| B | \`GHCR_PULL_TOKEN\` secret | $B |"
+          } >> "$GITHUB_STEP_SUMMARY"

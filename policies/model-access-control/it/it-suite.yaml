@@ -63,6 +63,26 @@ blocks:
         tags: "gateway-version>=1.2.0"
         features:
           - features/model_access_control_locations.feature
+      - name: model-access-control-fail-closed
+        tags: "gateway-version>=1.2.0"
+        features:
+          - features/model_access_control_fail_closed.feature
+      # The Azure scenarios marked @known-issue fail on a gateway whose azure-openai and azureai-foundry
+      # templates do not map /openai/deployments/* to the deployment in the path (stock 1.2.0, and latest
+      # until the templates are updated). They pass once the templates carry that mapping.
+      - name: model-access-control-azure-deployments
+        tags: "gateway-version>=1.2.0;~@known-issue"
+        features:
+          - features/model_access_control_azure_deployments.feature
+      # A GET that carries a body: gateway 1.2.0 hands the policy no body, later gateways do.
+      - name: model-access-control-get-with-body-1-2-0
+        tags: "gateway-version=1.2.0"
+        features:
+          - features/model_access_control_get_with_body_1_2_0.feature
+      - name: model-access-control-get-with-body
+        tags: "gateway-version>1.2.0"
+        features:
+          - features/model_access_control_get_with_body.feature
       # A body in an encoding the gateway does not decode: gateway 1.2.0 passes it to the policy,
       # which rejects it; later gateways reject it before any policy runs. The two runners
       # together cover every supported release.

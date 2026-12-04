@@ -409,3 +409,117 @@ Feature: Model access control on header, query and resource-mapped locations
     Then the response should be successful
     When I delete the LLM provider template "${CTX:nestedTemplateName}"
     Then the response should be successful
+
+  Scenario: Odd paths, queries, bodies and forms against a template with path, query, header and nested locations
+    Given I generate a unique resource name from "mac-edge-template" and store it as "edgeTemplateName"
+    And I generate a unique value from "mac-edge-template" and store it as "edgeTemplateDisplayName"
+    And I generate a unique resource name from "mac-edge-provider" and store it as "edgeProviderName"
+    And I generate a unique value from "mac-edge-provider" and store it as "edgeProviderDisplayName"
+    And I generate a unique API version from "mac-edge-provider" and store it as "edgeProviderVersion"
+    And I generate a unique API context from "/mac-edge-provider" and store it as "edgeProviderContext"
+    When I create LLM provider template from "resources/templates/llm-provider-template.yaml" with values:
+      | apiVersion            | ${CTX:gatewaySpecVersion}                                        |
+      | name                  | ${CTX:edgeTemplateName}                                              |
+      | displayName           | ${CTX:edgeTemplateDisplayName}                                       |
+      | spec.requestModel     | {"location":"payload","identifier":"$.request.model"}            |
+      | spec.resourceMappings | {"resources":[{"resource":"/m/*","requestModel":{"location":"pathParam","identifier":"(?<=/m/)[^/]+"}},{"resource":"/n/*","requestModel":{"location":"pathParam","identifier":"n/[^/]+"}},{"resource":"/d/*","requestModel":{"location":"pathParam","identifier":"d/([^/]+)/x"}},{"resource":"/q/*","requestModel":{"location":"queryParam","identifier":"model"}},{"resource":"/q/deep/*","requestModel":{"location":"payload","identifier":"$.request.model"}},{"resource":"/f/*","requestModel":{"location":"payload","identifier":"$.a.b"}}]} |
+    Then the response status code should be 201
+    When I create LLM provider from "resources/templates/llm-provider.yaml" with values:
+      | apiVersion          | ${CTX:gatewaySpecVersion}                  |
+      | name                | ${CTX:edgeProviderName}                        |
+      | displayName         | ${CTX:edgeProviderDisplayName}                 |
+      | version             | ${CTX:edgeProviderVersion}                     |
+      | template            | ${CTX:edgeTemplateName}                        |
+      | spec.context        | ${CTX:edgeProviderContext}                     |
+      | spec.upstream.url   | ${CTX:captureUpstream}/${CTX:edgeProviderName} |
+      | accessControl.mode  | allow_all                                  |
+      | spec.globalPolicies | [{"name":"model-access-control","version":"v0","params":{"models":["m-allowed","m-fb"],"onMissingModel":"skip","fallback":{"mappings":[{"fromPattern":"dots","to":".."},{"fromPattern":"n/nogroup","to":"m-fb"},{"fromPattern":"m-denied","to":"m-fb"}]}}}] |
+    Then the response status code should be 201
+    When I send a "POST" request to "${CTX:edgeProviderContext}/m/m-allowed/invoke" until status 200 with body:
+      """
+      {"tag":"ready"}
+      """
+    # A fallback that cannot be written as a path segment is a configuration fault, not a pass.
+    When I send a "POST" request to "${CTX:edgeProviderContext}/m/dots/invoke" with body:
+      """
+      {"tag":"dot-target"}
+      """
+    Then the response should match the expected error response "model-access-control-configuration-error"
+    # A path expression without a capture group cannot be rewritten.
+    When I send a "POST" request to "${CTX:edgeProviderContext}/n/nogroup" with body:
+      """
+      {"tag":"no-group"}
+      """
+    Then the response should match the expected error response "model-access-control-configuration-error"
+    # A path that matches the expression twice names two models.
+    When I send a "POST" request to "${CTX:edgeProviderContext}/d/m-allowed/x/d/m-denied/x" with body:
+      """
+      {"tag":"two-matches"}
+      """
+    Then the response should match the expected error response "model-access-control-invalid-model"
+    # Dot segments and bad escapes in the path.
+    When I send a "POST" request to "${CTX:edgeProviderContext}/m/%2e%2e/invoke" with body:
+      """
+      {"tag":"dot-escape"}
+      """
+    Then the response should match the expected error response "model-access-control-invalid-model"
+    # An escaped percent sign is part of the name: "m%allowed" is not listed.
+    When I send a "POST" request to "${CTX:edgeProviderContext}/m/m%25allowed/invoke" with body:
+      """
+      {"tag":"kept-escape"}
+      """
+    Then the response should match the expected error response "model-access-control-denied"
+    # Of two wildcard resources the longer one wins: /q/deep/* reads the body, /q/* the query.
+    When I send a "POST" request to "${CTX:edgeProviderContext}/q/deep/run?model=m-denied" with body:
+      """
+      {"request":{"model":"m-denied"},"tag":"longer-wins"}
+      """
+    Then the response status code should be 200
+    When I send a "GET" request to the "capture" service at "/test/captured?path=/${CTX:edgeProviderName}/q/deep/run"
+    Then the JSON response field "body" should contain "longer-wins"
+    And the JSON response field "body" should contain "m-fb"
+    And the JSON response field "query" should be "model=m-denied"
+    # A query with a bad escape, and one that holds the model twice.
+    When I send a "POST" request to "${CTX:edgeProviderContext}/q/x?model=%zz" with body:
+      """
+      {"tag":"bad-query"}
+      """
+    Then the response should match the expected error response "model-access-control-invalid-model"
+    When I send a "POST" request to "${CTX:edgeProviderContext}/q/x?model=m-allowed&model=m-denied" with body:
+      """
+      {"tag":"two-queries"}
+      """
+    Then the response should match the expected error response "model-access-control-invalid-model"
+    # JSON that ends early or breaks in a value the policy skips.
+    When I send a "POST" request to "${CTX:edgeProviderContext}/chat/completions" with body:
+      """
+      {"request":{"model":"m-allowed"
+      """
+    Then the response should match the expected error response "model-access-control-invalid-model"
+    When I send a "POST" request to "${CTX:edgeProviderContext}/chat/completions" with body:
+      """
+      {"other":[1,2,],"request":{"model":"m-allowed"}}
+      """
+    Then the response should match the expected error response "model-access-control-invalid-model"
+    When I send a "POST" request to "${CTX:edgeProviderContext}/chat/completions" with body:
+      """
+      {"request":{"model":"m-allowed",},"x":1}
+      """
+    Then the response should match the expected error response "model-access-control-invalid-model"
+    # A form cannot carry a nested location such as $.a.b.
+    When I set header "Content-Type" to "application/x-www-form-urlencoded"
+    And I send a "POST" request to "${CTX:edgeProviderContext}/f/run" with body:
+      """
+      a=1
+      """
+    Then the response should match the expected error response "model-access-control-invalid-model"
+    When I set header "Content-Type" to "multipart/form-data; boundary"
+    And I send a "POST" request to "${CTX:edgeProviderContext}/f/run" with body:
+      """
+      a=1
+      """
+    Then the response should match the expected error response "model-access-control-invalid-model"
+    When I delete the LLM provider "${CTX:edgeProviderName}"
+    Then the response should be successful
+    When I delete the LLM provider template "${CTX:edgeTemplateName}"
+    Then the response should be successful

@@ -22,7 +22,7 @@ Feature: Model access control on request bodies
 
   Every provider uses the openai template, lists gpt-4o, falls back to model-fb and skips requests
   that cannot carry a model. A body in an encoding the gateway does not decode is covered by the
-  model_access_control_encoding features, because gateway versions reject it at different points. A body that a provider could read differently from the policy is
+  model_access_control_gateway_body features, because gateway versions reject it at different points. A body that a provider could read differently from the policy is
   rejected, whatever onMissingModel says.
 
   Background:

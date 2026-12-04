@@ -247,6 +247,99 @@ Feature: Model access control
     When I delete the LLM provider "${CTX:providerName}"
     Then the response should be successful
 
+  Scenario: Requests with no model skip the check
+    When I create LLM provider from "resources/templates/llm-provider.yaml" with values:
+      | apiVersion          | ${CTX:gatewaySpecVersion}                  |
+      | name                | ${CTX:providerName}                        |
+      | displayName         | ${CTX:providerDisplayName}                 |
+      | version             | ${CTX:providerVersion}                     |
+      | template            | openai                                     |
+      | spec.context        | ${CTX:providerContext}                     |
+      | spec.upstream.url   | ${CTX:captureUpstream}/${CTX:providerName} |
+      | accessControl.mode  | allow_all                                  |
+      | spec.globalPolicies | [{"name":"model-access-control","version":"v0","params":{"models":["gpt-4o"],"onMissingModel":"skip"}}] |
+    Then the response status code should be 201
+    When I send a "POST" request to "${CTX:providerContext}/chat/completions" until status 200 with body:
+      """
+      {"model":"gpt-4o","messages":[{"role":"user","content":"ready"}]}
+      """
+    # DELETE and OPTIONS with no body carry no model: skipped.
+    And I send a "DELETE" request to "${CTX:providerContext}/files/f-1"
+    Then the response status code should be 200
+    When I send a "OPTIONS" request to "${CTX:providerContext}/models"
+    Then the response status code should be 200
+    # A text body with an identity encoding is still text: it could carry a model, so it is not skipped.
+    When I set header "Content-Type" to "text/plain"
+    And I set header "Content-Encoding" to "identity"
+    And I send a "POST" request to "${CTX:providerContext}/chat/completions" with body:
+      """
+      model=gpt-4
+      """
+    Then the response should match the expected error response "model-access-control-invalid-model"
+    When I delete the LLM provider "${CTX:providerName}"
+    Then the response should be successful
+
+  Scenario: Expansion forms and the case rules of patterns
+    When I create LLM provider from "resources/templates/llm-provider.yaml" with values:
+      | apiVersion          | ${CTX:gatewaySpecVersion}                  |
+      | name                | ${CTX:providerName}                        |
+      | displayName         | ${CTX:providerDisplayName}                 |
+      | version             | ${CTX:providerVersion}                     |
+      | template            | openai                                     |
+      | spec.context        | ${CTX:providerContext}                     |
+      | spec.upstream.url   | ${CTX:captureUpstream}/${CTX:providerName} |
+      | accessControl.mode  | allow_all                                  |
+      | spec.globalPolicies | [{"name":"model-access-control","version":"v0","params":{"mode":"deny","models":["gpt-4"],"modelPatterns":["(?-i)Legacy-.*","old-.*","tail-.*"],"fallback":{"mappings":[{"fromPattern":"old-(.*)","to":"cost-$$-$1"},{"fromPattern":"Legacy-(?P<rest>.*)","to":"new-${rest}"},{"fromPattern":"(?i)GPT-4","to":"gpt-4o"},{"fromPattern":"tail-(.*)","to":"kept$"}]}}}] |
+    Then the response status code should be 201
+    When I send a "POST" request to "${CTX:providerContext}/chat/completions" until status 200 with body:
+      """
+      {"model":"free","messages":[{"role":"user","content":"ready"}]}
+      """
+    # "$$" is a literal dollar sign, and "$1" is the first group.
+    When I send a "POST" request to "${CTX:providerContext}/chat/completions" with body:
+      """
+      {"model":"old-x","messages":[{"role":"user","content":"dollar"}]}
+      """
+    Then the response status code should be 200
+    When I send a "GET" request to the "capture" service at "/test/captured?path=/${CTX:providerName}/chat/completions"
+    Then the JSON response field "body" should contain "cost-$-x"
+    And the JSON response field "body" should contain "dollar"
+    # A named group, and a pattern with (?-i): "Legacy-a" is denied, "legacy-a" is not.
+    When I send a "POST" request to "${CTX:providerContext}/chat/completions" with body:
+      """
+      {"model":"Legacy-a","messages":[{"role":"user","content":"named"}]}
+      """
+    Then the response status code should be 200
+    When I send a "GET" request to the "capture" service at "/test/captured?path=/${CTX:providerName}/chat/completions"
+    Then the JSON response field "body" should contain "new-a"
+    When I send a "POST" request to "${CTX:providerContext}/chat/completions" with body:
+      """
+      {"model":"legacy-a","messages":[{"role":"user","content":"lower-case"}]}
+      """
+    Then the response status code should be 200
+    When I send a "GET" request to the "capture" service at "/test/captured?path=/${CTX:providerName}/chat/completions"
+    Then the JSON response field "body" should contain "legacy-a"
+    And the JSON response field "body" should contain "lower-case"
+    # An exact name ignores case; (?i) in a fromPattern makes it ignore case too.
+    When I send a "POST" request to "${CTX:providerContext}/chat/completions" with body:
+      """
+      {"model":"GPT-4","messages":[{"role":"user","content":"exact-case"}]}
+      """
+    Then the response status code should be 200
+    When I send a "GET" request to the "capture" service at "/test/captured?path=/${CTX:providerName}/chat/completions"
+    Then the JSON response field "body" should contain "gpt-4o"
+    And the JSON response field "body" should contain "exact-case"
+    # A lone "$" at the end of a target is kept as it is.
+    When I send a "POST" request to "${CTX:providerContext}/chat/completions" with body:
+      """
+      {"model":"tail-1","messages":[{"role":"user","content":"lone-dollar"}]}
+      """
+    Then the response status code should be 200
+    When I send a "GET" request to the "capture" service at "/test/captured?path=/${CTX:providerName}/chat/completions"
+    Then the JSON response field "body" should contain "kept$"
+    When I delete the LLM provider "${CTX:providerName}"
+    Then the response should be successful
+
   Scenario Outline: A configuration the policy cannot use is refused at deploy time
     When I create LLM provider from "resources/templates/llm-provider.yaml" with values:
       | apiVersion          | ${CTX:gatewaySpecVersion}                  |

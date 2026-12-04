@@ -15,12 +15,14 @@
 # under the License.
 
 @model-access-control
-Feature: Model access control on bodies the gateway does not decode
+Feature: Model access control on bodies the gateway delivers to the policy in its own way (gateway 1.2.0)
   As an API developer
-  I want a body in an encoding the gateway does not decode never to reach the upstream
-  So that a compressed body cannot hide a denied model
+  I want a body the gateway decodes or delivers unusually never to let a denied model through
+  So that a compressed body or a body on a GET cannot hide a denied model
 
-  Gateways after 1.2.0 reject a body in an encoding they cannot decode before any policy runs.
+  Gateway 1.2.0 hands the policy the encoded bytes of an undecoded body, and no body for a GET
+  that declares one. The policy cannot read either, so it rejects the request, even with
+  onMissingModel skip.
 
   Background:
     Given the gateway services are running
@@ -46,12 +48,24 @@ Feature: Model access control on bodies the gateway does not decode
       {"model":"gpt-4o","messages":[{"role":"user","content":"ready"}]}
       """
 
-  Scenario: The gateway rejects a body in an encoding it does not decode
+  Scenario: The policy rejects a body in an encoding the gateway does not decode
     When I set header "Content-Type" to "application/octet-stream"
     And I set header "Content-Encoding" to "compress"
     And I send a "POST" request to "${CTX:providerContext}/uploads" with the base64 body "AAFiaW5hcnktZmlsZQ=="
-    Then the response status code should be 415
+    Then the response should match the expected error response "model-access-control-invalid-model"
     When I send a "GET" request to the "capture" service at "/test/captured?path=/${CTX:providerName}/uploads"
+    Then the response status code should be 204
+    When I delete the LLM provider "${CTX:providerName}"
+    Then the response should be successful
+
+  Scenario: A GET that carries a body is rejected, because the policy cannot read it
+    When I send a "GET" request to "${CTX:providerContext}/models" with body:
+      """
+      {"model":"gpt-4"}
+      """
+    Then the response should match the expected error response "model-access-control-invalid-model"
+    # Nothing reached the provider.
+    When I send a "GET" request to the "capture" service at "/test/captured?path=/${CTX:providerName}/models"
     Then the response status code should be 204
     When I delete the LLM provider "${CTX:providerName}"
     Then the response should be successful

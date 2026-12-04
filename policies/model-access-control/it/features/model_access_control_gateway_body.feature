@@ -15,23 +15,22 @@
 # under the License.
 
 @model-access-control
-Feature: Model access control on a GET with a body (gateway 1.2.0)
+Feature: Model access control on bodies the gateway delivers to the policy in its own way
   As an API developer
-  I want a request that carries a body on a GET to be handled the way the gateway delivers it
-  So that a denied model is never forwarded unchecked
+  I want a body the gateway decodes or delivers unusually never to let a denied model through
+  So that a compressed body or a body on a GET cannot hide a denied model
 
-  Gateway 1.2.0 treats a GET as bodyless and hands the policy no body although the request declares one. The policy cannot check what the provider would read, so it rejects the request.
+  Gateways after 1.2.0 reject a body in an encoding they cannot decode before any policy runs, and
+  deliver the body of a GET to the policy.
 
   Background:
     Given the gateway services are running
     And I authenticate using basic auth as "admin"
     And I resolve the "capture" service URL at "" and store it as "captureUpstream"
-    And I generate a unique resource name from "mac-get-provider" and store it as "providerName"
-    And I generate a unique value from "mac-get-provider" and store it as "providerDisplayName"
-    And I generate a unique API version from "mac-get-provider" and store it as "providerVersion"
-    And I generate a unique API context from "/mac-get-provider" and store it as "providerContext"
-
-  Scenario: A GET that carries a body
+    And I generate a unique resource name from "mac-body-provider" and store it as "providerName"
+    And I generate a unique value from "mac-body-provider" and store it as "providerDisplayName"
+    And I generate a unique API version from "mac-body-provider" and store it as "providerVersion"
+    And I generate a unique API context from "/mac-body-provider" and store it as "providerContext"
     When I create LLM provider from "resources/templates/llm-provider.yaml" with values:
       | apiVersion          | ${CTX:gatewaySpecVersion}                  |
       | name                | ${CTX:providerName}                        |
@@ -41,19 +40,31 @@ Feature: Model access control on a GET with a body (gateway 1.2.0)
       | spec.context        | ${CTX:providerContext}                     |
       | spec.upstream.url   | ${CTX:captureUpstream}/${CTX:providerName} |
       | accessControl.mode  | allow_all                                  |
-      | spec.globalPolicies | [{"name":"model-access-control","version":"v0","params":{"models":["gpt-4o"]}}] |
+      | spec.globalPolicies | [{"name":"model-access-control","version":"v0","params":{"models":["gpt-4o","whisper-1","model-fb"],"onMissingModel":"skip","fallback":{"model":"model-fb"}}}] |
     Then the response status code should be 201
     When I send a "POST" request to "${CTX:providerContext}/chat/completions" until status 200 with body:
       """
-      {"model":"gpt-4o","messages":[]}
+      {"model":"gpt-4o","messages":[{"role":"user","content":"ready"}]}
       """
+
+  Scenario: The gateway rejects a body in an encoding it does not decode
+    When I set header "Content-Type" to "application/octet-stream"
+    And I set header "Content-Encoding" to "compress"
+    And I send a "POST" request to "${CTX:providerContext}/uploads" with the base64 body "AAFiaW5hcnktZmlsZQ=="
+    Then the response status code should be 415
+    When I send a "GET" request to the "capture" service at "/test/captured?path=/${CTX:providerName}/uploads"
+    Then the response status code should be 204
+    When I delete the LLM provider "${CTX:providerName}"
+    Then the response should be successful
+
+  Scenario: A GET that carries a body is checked like any other body
     When I send a "GET" request to "${CTX:providerContext}/models" with body:
       """
       {"model":"gpt-4"}
       """
-    Then the response should match the expected error response "model-access-control-invalid-model"
-    # Nothing reached the provider.
+    Then the response status code should be 200
+    # The denied model was replaced by the fallback before the request reached the provider.
     When I send a "GET" request to the "capture" service at "/test/captured?path=/${CTX:providerName}/models"
-    Then the response status code should be 204
+    Then the JSON response field "body" should contain "model-fb"
     When I delete the LLM provider "${CTX:providerName}"
     Then the response should be successful

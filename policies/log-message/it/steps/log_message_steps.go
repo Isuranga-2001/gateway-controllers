@@ -736,6 +736,16 @@ func diagRuntimeLog(ctx context.Context, s *policySteps, path string, waitErr er
 	if !strings.Contains(path, "lm-large") {
 		return
 	}
+	diagPrint(ctx, s, path, fmt.Sprintf("NOW wait=%v", waitErr))
+	select {
+	case <-time.After(10 * time.Second):
+	case <-ctx.Done():
+		return
+	}
+	diagPrint(ctx, s, path, "AFTER-10s")
+}
+
+func diagPrint(ctx context.Context, s *policySteps, path, label string) {
 	logs, err := s.logReader()
 	if err != nil {
 		fmt.Printf("LMDIAG %s cannot read log: %v\n", path, err)
@@ -748,7 +758,7 @@ func diagRuntimeLog(ctx context.Context, s *policySteps, path string, waitErr er
 		return
 	}
 	lines := strings.Split(text, "\n")
-	fmt.Printf("LMDIAG %s wait=%v runtime-log-bytes=%d lines=%d\n", path, waitErr, len(text), len(lines))
+	fmt.Printf("LMDIAG %s %s runtime-log-bytes=%d lines=%d\n", path, label, len(text), len(lines))
 	end := func(v string, n int) string {
 		if len(v) <= 2*n {
 			return v
@@ -774,7 +784,7 @@ func diagRuntimeLog(ctx context.Context, s *policySteps, path string, waitErr er
 			continue
 		}
 		payload, _ := fields["payload"].(string)
-		fmt.Printf("LMDIAG line=%d len=%d flow=%v request-id=%v payload-bytes=%d payload=%q\n",
-			i, len(line), fields["mediation-flow"], fields["request-id"], len(payload), end(payload, 20))
+		fmt.Printf("LMDIAG %s line=%d len=%d %s flow=%v request-id=%v payload-bytes=%d payload=%q\n",
+			label, i, len(line), end(line, 30)[:30], fields["mediation-flow"], fields["request-id"], len(payload), end(payload, 20))
 	}
 }

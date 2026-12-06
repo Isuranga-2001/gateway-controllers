@@ -644,6 +644,7 @@ func (s *policySteps) recordsShouldBe(ctx context.Context, path, requestID, join
 		return err
 	}
 	records, err := s.awaitRecords(ctx, path, requestID, len(t.rows), joinChunks != "")
+	diagRuntimeLog(ctx, s, path, err)
 	if err != nil {
 		return err
 	}
@@ -725,4 +726,55 @@ func truncate(s string) string {
 		cut--
 	}
 	return fmt.Sprintf("%s…(%d bytes)", s[:cut], len(s))
+}
+
+
+// DEBUG ONLY, on a throwaway branch: prints how the gateway runtime's log holds the records of a
+// large-payload scenario (every line that names its path, with its length, how it parses and the
+// ends of its payload), so a failing run shows what the log really held.
+func diagRuntimeLog(ctx context.Context, s *policySteps, path string, waitErr error) {
+	if !strings.Contains(path, "lm-large") {
+		return
+	}
+	logs, err := s.logReader()
+	if err != nil {
+		fmt.Printf("LMDIAG %s cannot read log: %v\n", path, err)
+		return
+	}
+	raw := logs.logs(ctx)
+	text, err := serviceLog(raw, logs.service)
+	if err != nil {
+		fmt.Printf("LMDIAG %s cannot read section: %v\n", path, err)
+		return
+	}
+	lines := strings.Split(text, "\n")
+	fmt.Printf("LMDIAG %s wait=%v runtime-log-bytes=%d lines=%d\n", path, waitErr, len(text), len(lines))
+	end := func(v string, n int) string {
+		if len(v) <= 2*n {
+			return v
+		}
+		return v[:n] + "..." + v[len(v)-n:]
+	}
+	for i, line := range lines {
+		if !strings.Contains(line, path) {
+			continue
+		}
+		if !strings.Contains(line, "[pol]") {
+			fmt.Printf("LMDIAG line=%d len=%d router: %s\n", i, len(line), end(line, 120))
+			continue
+		}
+		msg, ok := slogMessage(line)
+		if !ok {
+			fmt.Printf("LMDIAG line=%d len=%d NO-SLOG-MESSAGE head/tail=%q\n", i, len(line), end(line, 60))
+			continue
+		}
+		var fields map[string]any
+		if json.Unmarshal([]byte(msg), &fields) != nil {
+			fmt.Printf("LMDIAG line=%d len=%d msg-len=%d NOT-JSON head/tail=%q\n", i, len(line), len(msg), end(msg, 60))
+			continue
+		}
+		payload, _ := fields["payload"].(string)
+		fmt.Printf("LMDIAG line=%d len=%d flow=%v request-id=%v payload-bytes=%d payload=%q\n",
+			i, len(line), fields["mediation-flow"], fields["request-id"], len(payload), end(payload, 20))
+	}
 }

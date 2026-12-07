@@ -12,6 +12,7 @@ on:
   pull_request:
     branches:
       - main
+      - 'exp/**'
     paths:
       - '.github/workflows/ghcr-private-pull-experiment.yml'
   workflow_dispatch:

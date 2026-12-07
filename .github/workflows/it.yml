@@ -14,6 +14,7 @@ on:
   pull_request:
     branches:
       - main
+      - ci/it-run-summary-timeline
     paths:
       - 'policies/**'
       - 'tests/it/**'

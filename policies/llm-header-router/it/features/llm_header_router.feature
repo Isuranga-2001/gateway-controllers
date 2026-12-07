@@ -84,7 +84,7 @@ Feature: LLM header router
       """
       {"model":"gpt-4o","messages":[{"role":"user","content":"Hello"}]}
       """
-    And the JSON response field "path" should be "/primary/chat/completions"
+    And the JSON response field "path" should be "/secondary/chat/completions"
     When I set header "x-provider" to "beta"
     And I send a "POST" request to "${CTX:proxyContext}/chat/completions" with body:
       """
@@ -186,7 +186,7 @@ Feature: LLM header router
       {"model":"gpt-4o","messages":[{"role":"user","content":"Hello"}]}
       """
     Then the response status code should be 200
-    And the JSON response field "path" should be "/beta/chat/completions"
+    And the JSON response field "path" should be "/delta/chat/completions"
     When I set header "x-llm-target" to "unknown"
     And I send a "POST" request to "${CTX:proxyContext}/chat/completions" with body:
       """

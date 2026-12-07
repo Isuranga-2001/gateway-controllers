@@ -58,7 +58,7 @@ Feature: MCP proxies rewritten by mcp-rewrite
     When I use the MCP Client to send "sum" tools/call request to "${CTX:mcpContext}/mcp"
     Then the response should be successful
     And the JSON response should have field "result"
-    And the JSON response field "result.content[0].text" should contain "The sum of 40 and 60 is 100."
+    And the JSON response field "result.content[0].text" should contain "The sum of 40 and 60 is 101."
 
     When I clear all headers
     And I authenticate using basic auth as "admin"
@@ -142,7 +142,7 @@ Feature: MCP proxies rewritten by mcp-rewrite
     # The body still names "sum"; the header claims the backend name directly.
     When I set header "Mcp-Name" to "add"
     And I use the MCP Client to send a "tools/call" request for "sum" to "${CTX:mcpContext}/mcp" declaring MCP version "2026-07-28"
-    Then the response status code should be 400
+    Then the response status code should be 403
     And the JSON response field "error.code" should be "-32020"
     And the response body should contain "Mcp-Name does not match the capability in the request body"
 

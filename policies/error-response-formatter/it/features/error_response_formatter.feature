@@ -50,7 +50,7 @@ Feature: Error response formatter policy
     When I clear all headers
     And I send a "GET" request to "${CTX:apiContext}/${CTX:apiVersion}/protected" until status 401
     Then the response header "Content-Type" should contain "application/json"
-    And the JSON response field "error.code" should be "900902"
+    And the JSON response field "error.code" should be "999999"
     And the JSON response field "error.type" should be "authentication_error"
     And the JSON response field "error.message" should be "Valid API key required"
 
@@ -106,7 +106,7 @@ Feature: Error response formatter policy
     When I clear all headers
     And I send a "GET" request to "${CTX:apiContext}/${CTX:apiVersion}/protected" until status 401
     Then the response header "Content-Type" should contain "text/xml"
-    And the response body should contain "<faultcode>soapenv:Client</faultcode>"
+    And the response body should contain "<faultcode>soapenv:Server</faultcode>"
     And the response body should contain "<faultstring>Valid API key required</faultstring>"
     And the response body should contain "<errorcode>900902</errorcode>"
 
